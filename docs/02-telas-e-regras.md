@@ -12,6 +12,58 @@ Os wireframes mostram o resultado esperado de cada tela; os valores são ilustra
 
 A dialog é aberta pelos botões abaixo da grid; Saldos e Parametrização são alcançadas pelo menu.
 
+### Tela de login
+
+![wireframe · tela de login](img/tela-login.svg)
+
+É a única página pública do sistema. A mensagem de erro só aparece depois de uma tentativa inválida.
+
+#### Como o login funciona
+
+1. A tela `login.xhtml` tem `p:inputText` para o login e `p:password` (`redisplay="false"`, `feedback="false"`) para a senha, os dois obrigatórios (`msg_000_003_err`). O formulário é enviado por POST: a senha nunca vai na URL e nunca é gravada em log. Fora do ambiente local, só com HTTPS.
+2. O botão Entrar chama `LoginView.entrar()`, que passa pelo `LoginController` até `LoginBusiness.autenticar(login, senha)`. Toda a validação é feita no servidor.
+3. O Business busca o usuário por `DS_LOGIN` com `FL_ATIVO = 'S'` (`UsuarioDAO`, SQL com parâmetro nomeado). Se não encontrar, lança `BusinessException("msg_004_001_err")`.
+4. Calcula o hash da senha digitada com `MessageDigest.getInstance("SHA-512")` sobre `senha.getBytes(StandardCharsets.UTF_8)` e converte o resultado para hexadecimal minúsculo (128 caracteres). Compara com `DS_SENHA_HASH` usando `MessageDigest.isEqual` (comparação em tempo constante), não com `String.equals`. Se for diferente, lança a mesma `msg_004_001_err`: a mensagem nunca diz se o erro foi no login ou na senha.
+5. No sucesso, troca o id da sessão (`HttpServletRequest.changeSessionId()`) para evitar *session fixation*, guarda o `UsuarioModel` (id, nome e login, nunca a senha nem o hash) no `UsuarioLogadoView` (`@Named @SessionScoped`) e redireciona para `lancamentos.xhtml?faces-redirect=true`.
+6. A senha digitada não fica guardada: o campo da `LoginView` é limpo logo depois da validação.
+
+Na carga inicial (`02_carga.sql`), o hash é gerado no próprio Oracle com `LOWER(RAWTOHEX(STANDARD_HASH('senha', 'SHA512')))`, que dá o mesmo hexadecimal do Java para senhas com caracteres ASCII.
+
+Observação: SHA-512 sem *salt* é a escolha didática deste projeto. Em sistemas reais, senha usa hash lento e com salt (PBKDF2, BCrypt ou Argon2), e vale discutir isso com o estagiário.
+
+#### Autenticação por sessão
+
+O HTTP não guarda estado entre uma requisição e outra. Quem lembra que o usuário entrou é a sessão HTTP (`HttpSession`), que fica na memória do WildFly. No primeiro acesso o servidor cria a sessão e envia ao navegador o cookie `JSESSIONID` (HttpOnly). O navegador devolve esse cookie em toda requisição, e com ele o servidor encontra a sessão e o `UsuarioLogadoView` com o usuário.
+
+- **10 minutos de inatividade.** No `web.xml`: `<session-config>` com `<session-timeout>10</session-timeout>` e `<tracking-mode>COOKIE</tracking-mode>` (sem `;jsessionid` na URL). Cada requisição renova o prazo; depois de 10 minutos sem nenhuma, o WildFly descarta a sessão.
+- **Filtro de autenticação.** O `AutenticacaoFilter` (`@WebFilter`) intercepta todas as páginas, menos `login.xhtml` e os recursos do JSF (`/javax.faces.resource/`). Ele usa `request.getSession(false)`, que não cria sessão, e verifica se há usuário no `UsuarioLogadoView`. Sem sessão ou sem usuário, redireciona para o login com `msg_000_002_avs`.
+- **Requisições AJAX.** Quando o pedido é AJAX (cabeçalho `Faces-Request: partial/ajax`), o filtro precisa responder com o redirecionamento do JSF (`<partial-response><redirect url="..."/></partial-response>`); um redirect HTTP comum não muda a tela.
+- **Sem cache nas páginas protegidas.** O filtro grava `Cache-Control: no-cache, no-store, must-revalidate`, `Pragma: no-cache` e `Expires: 0`, para que o botão Voltar depois do Sair não mostre a página guardada pelo navegador.
+- **Tela aberta depois do prazo.** Um clique numa tela que ficou aberta além dos 10 minutos gera `ViewExpiredException`; ela é mapeada no `web.xml` (`<error-page>`) para o login, com o mesmo aviso.
+
+| Situação | Resultado | Por quê |
+| --- | --- | --- |
+| Nova aba no mesmo navegador | Continua logado | As abas compartilham o cookie `JSESSIONID` |
+| Aba anônima ou outro navegador | Vai para o login | Cada um tem os próprios cookies: sem `JSESSIONID`, o servidor cria uma sessão nova e vazia |
+| 10 minutos sem usar | O próximo clique vai para o login com `msg_000_002_avs` | O WildFly descartou a sessão por inatividade |
+| Parar e subir o WildFly | Vai para o login | As sessões ficam só na memória do servidor; o cookie antigo aponta para uma sessão que não existe mais |
+| Sair e confirmar com Sim | Vai para o login com `msg_004_002_suc` | A sessão é invalidada |
+| Voltar no navegador depois de sair | Vai para o login | Páginas sem cache e filtro sem usuário na sessão |
+
+### Confirmação de saída (logout)
+
+![wireframe · confirmação de saída](img/dialog-sair.svg)
+
+Aparece ao clicar em Sair no menu, em qualquer tela interna. O fundo fica bloqueado até o usuário responder.
+
+#### Como o logout funciona
+
+1. O item Sair do menu (`p:menuitem` com `onclick="PF('dlgSair').show()"`) abre um `p:confirmDialog` do template, com o texto `msg_004_003_avs` e os botões Sim e Não.
+2. Não fecha a dialog e nada acontece no servidor; o usuário continua na tela.
+3. Sim chama `UsuarioLogadoView.sair()`, que executa `ExternalContext.invalidateSession()`: a sessão e o usuário guardado nela deixam de existir. Em seguida redireciona (redirect, não forward) para `login.xhtml?saiu=true`.
+4. Como a sessão foi apagada, a mensagem não pode ir por `FacesMessage` guardada nem por Flash, que dependem da sessão. A `login.xhtml` lê o parâmetro `saiu` (`f:viewParam` com `f:viewAction`) e mostra `msg_004_002_suc`.
+5. Depois disso, qualquer página protegida cai no `AutenticacaoFilter` e volta para o login.
+
 ### Tela de lançamentos
 
 ![wireframe · tela de lançamentos](img/tela-lancamentos.svg)
@@ -46,14 +98,14 @@ O sistema tem quatro telas: Login, Lançamentos (tela inicial após login), Sald
 
 ### 2.1 Login e logout
 
-- Campos: login e senha. Botão Entrar.
-- Senha gravada com hash (`java.security.MessageDigest` do próprio java8 para SHA-512); nunca em texto puro.
-- Sucesso: guarda o `UsuarioModel` em um bean `@SessionScoped` (`UsuarioLogadoView`) e redireciona para `lancamentos.xhtml`.
-- Um `WebFilter` bloqueia páginas internas sem sessão e redireciona para o login.
+- Telas e funcionamento detalhados na seção 1: Tela de login, Autenticação por sessão e Confirmação de saída.
+- Campos: login e senha, obrigatórios. Botão Entrar.
+- A senha é validada no servidor: hash SHA-512 (`java.security.MessageDigest` do Java 8) comparado com `MessageDigest.isEqual`; nunca em texto puro nem em log.
+- Sucesso: troca o id da sessão, guarda o `UsuarioModel` no `UsuarioLogadoView` (`@SessionScoped`) e redireciona para `lancamentos.xhtml`.
+- A sessão expira após 10 minutos sem uso; o `AutenticacaoFilter` bloqueia as páginas internas sem usuário e redireciona para o login.
+- Sair pede confirmação (Sim/Não); Sim invalida a sessão e volta ao login.
 
-Sair (logout): invalida a sessão (`session.invalidate()`) e redireciona para o login.
-
-Mensagens: `msg_004_001_err` (login ou senha inválidos), `msg_000_002_avs` (sessão expirada, ao cair no login pelo filtro), `msg_004_002_suc` (Sair).
+Mensagens: `msg_004_001_err` (login ou senha inválidos), `msg_000_002_avs` (sessão expirada, ao cair no login pelo filtro), `msg_004_003_avs` (confirmação do Sair), `msg_004_002_suc` (saída confirmada).
 
 ### 2.2 Lançamentos (grid)
 
@@ -209,6 +261,7 @@ throw new BusinessException("msg_001_009_err", saldoComum, limiteMinimo);
 | `msg_003_006_err` | Erro | Selecione ao menos um tipo de arquivo. | Salvar (2.5) |
 | `msg_004_001_err` | Erro | Login ou senha inválidos. | Entrar (2.1) |
 | `msg_004_002_suc` | Sucesso | Sessão encerrada. | Sair (2.1) |
+| `msg_004_003_avs` | Aviso | Deseja realmente sair do sistema? | Sair do menu (1, Confirmação de saída) |
 
 ## 5. Decisões registradas
 

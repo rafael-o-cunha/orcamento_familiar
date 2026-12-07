@@ -104,7 +104,7 @@ Entrega: só usuário autenticado acessa as telas internas, e Sair encerra a ses
 | --- | --- |
 | Labels | `desenvolvimento` `front` `back` `seguranca` `to do` |
 | APF | EE — entrar |
-| Descrição | Tela de login (login + senha). `LoginView` → `LoginController` → `LoginBusiness` → `UsuarioDAO`. Validar hash da senha, guardar `UsuarioModel` no `UsuarioLogadoView` (`@SessionScoped`) e redirecionar para lançamentos. |
+| Descrição | Tela de login (login + senha). `LoginView` → `LoginController` → `LoginBusiness` → `UsuarioDAO`. Validar a senha por hash SHA-512 comparado com `MessageDigest.isEqual`, trocar o id da sessão (`changeSessionId`), guardar `UsuarioModel` no `UsuarioLogadoView` (`@SessionScoped`) e redirecionar para lançamentos. |
 | Entregável | `login.xhtml`, `LoginView`, `LoginController`, `LoginBusiness`, `UsuarioDAO`, `UsuarioModel` |
 | Aceite | Senha certa abre a grid; senha errada mostra mensagem genérica (sem dizer qual campo errou); senha não aparece em log |
 | Depende de | T0.3, T0.4 |
@@ -115,9 +115,9 @@ Entrega: só usuário autenticado acessa as telas internas, e Sair encerra a ses
 | --- | --- |
 | Labels | `desenvolvimento` `back` `seguranca` `to do` |
 | APF | — (parte do entrar) |
-| Descrição | `WebFilter` que redireciona para o login quando não há usuário na sessão. Nome do usuário logado aparece no menu. |
+| Descrição | `WebFilter` que redireciona para o login quando não há usuário na sessão. Sessão de 10 minutos (`session-timeout` e `tracking-mode` COOKIE no `web.xml`), redirecionamento AJAX por `partial-response`, cabeçalhos sem cache e `ViewExpiredException` mapeada para o login, conforme Autenticação por sessão em [Telas e regras de negócio](02-telas-e-regras.md). Nome do usuário logado aparece no menu. |
 | Entregável | `AutenticacaoFilter` |
-| Aceite | Abrir `lancamentos.xhtml` direto pela URL, sem login, cai no login |
+| Aceite | Abrir `lancamentos.xhtml` direto pela URL, sem login, cai no login; aba anônima, outro navegador e reinício do WildFly também caem no login; após 10 minutos sem uso, o próximo clique cai no login com `msg_000_002_avs` |
 | Depende de | T1.1 |
 
 ### [P1] T1.3 Sair do sistema
@@ -126,9 +126,9 @@ Entrega: só usuário autenticado acessa as telas internas, e Sair encerra a ses
 | --- | --- |
 | Labels | `desenvolvimento` `front` `back` `to do` |
 | APF | EE — sair |
-| Descrição | Item Sair do menu invalida a sessão e redireciona para o login. |
+| Descrição | Item Sair do menu abre um `p:confirmDialog` (`msg_004_003_avs`, Sim/Não). Sim invalida a sessão e redireciona para `login.xhtml?saiu=true`, que mostra `msg_004_002_suc`; Não só fecha a dialog. |
 | Entregável | Método `sair()` na `UsuarioLogadoView` |
-| Aceite | Após Sair, voltar no navegador e tentar usar a tela leva ao login |
+| Aceite | Não mantém o usuário na tela; após Sim, voltar no navegador e tentar usar a tela leva ao login |
 | Depende de | T1.2 |
 
 ## Pacote 2 — Tela de lançamentos
